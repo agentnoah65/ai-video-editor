@@ -5,6 +5,8 @@
    - Local video preview only (object URL, nothing uploaded)
    - Client-side AI plan generator (keyword based)
    - Edit requests saved in localStorage
+   - Live Browser: animated effect sequence on her own video
+     with a real-time activity feed driven by the animations
    ============================================================ */
 
 var STORAGE_KEY = "aiVideoEditorRequests";
@@ -105,6 +107,18 @@ function buildPlan(rawText) {
   return { effects: found, caption: caption, trim: trim, notes: notes, isDefault: isDefault };
 }
 
+/* Pull the slide text out of a description: a quoted chunk first,
+   then an XP-style token, else a generic "+XP". */
+function extractSlideText(desc) {
+  var d = String(desc || "");
+  var q = d.match(/["“”'‘’]([^"“”'‘’]{1,28})["“”'‘’]/);
+  if (q && q[1].trim()) return q[1].trim();
+  var xp = d.match(/\b\d+\s?XP\+?\b/i);
+  if (xp) return xp[0].toUpperCase().replace(/\s/g, "");
+  if (/xp\+/i.test(d)) return "XP+";
+  return "+XP";
+}
+
 /* ---------- State ---------- */
 var currentFile = null;      // { name, size }
 var currentObjectUrl = null;
@@ -135,6 +149,8 @@ function showNotice(msg, isError) {
   n.hidden = false;
 }
 
+function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
 /* ---------- Video attach ---------- */
 function attachFile(file) {
   if (!file) return;
@@ -154,9 +170,22 @@ function attachFile(file) {
   video.src = currentObjectUrl;
   video.hidden = false;
   $("stageEmpty").hidden = true;
-  $("fileName").textContent = currentFile.name;
-  $("fileSize").textContent = formatSize(currentFile.size);
-  $("removeBtn").hidden = false;
+
+  /* The Live Browser stage uses the same source. */
+  var lv = $("liveVideo");
+  lv.src = currentObjectUrl;
+  lv.hidden = false;
+  $("liveEmpty").hidden = true;
+
+  $("mediaCard").hidden = false;
+  $("mediaName").textContent = currentFile.name;
+  $("mediaSize").textContent = formatSize(currentFile.size);
+  $("propEmpty").hidden = true;
+  $("propDetails").hidden = false;
+  $("propName").textContent = currentFile.name;
+  $("propSize").textContent = formatSize(currentFile.size);
+  $("propDur").textContent = "—";
+  $("propRes").textContent = "—";
   $("tlClip").textContent = currentFile.name;
   showNotice("Video lag gayi: " + currentFile.name + " — ab apna edit likho aur plan banao.", false);
 }
@@ -170,11 +199,17 @@ function detachFile() {
   video.load();
   video.hidden = true;
   $("stageEmpty").hidden = false;
-  $("fileName").textContent = "Koi video nahi lagi";
-  $("fileSize").textContent = "";
-  $("removeBtn").hidden = true;
+  var lv = $("liveVideo");
+  lv.removeAttribute("src");
+  lv.load();
+  lv.hidden = true;
+  $("liveEmpty").hidden = false;
+  $("mediaCard").hidden = true;
+  $("propEmpty").hidden = false;
+  $("propDetails").hidden = true;
   $("tlClip").textContent = "Video lagao — clip yahan ayega";
   $("tlDuration").textContent = "--:--";
+  $("timeLabel").textContent = "00:00 / --:--";
   $("fileInput").value = "";
 }
 
@@ -215,10 +250,29 @@ function renderPlanChips() {
   });
 }
 
+function renderTlFx() {
+  var wrap = $("tlFxBlocks");
+  wrap.innerHTML = "";
+  if (selectedEffects.length === 0) {
+    var s = document.createElement("span");
+    s.className = "tl-none";
+    s.textContent = "Effects yahan ayenge";
+    wrap.appendChild(s);
+    return;
+  }
+  selectedEffects.forEach(function (id) {
+    var b = document.createElement("span");
+    b.className = "tl-fx-block";
+    b.textContent = effectLabel(id);
+    wrap.appendChild(b);
+  });
+}
+
 function toggleEffect(id) {
   var i = selectedEffects.indexOf(id);
   if (i === -1) selectedEffects.push(id); else selectedEffects.splice(i, 1);
   renderEffectsGrid();
+  renderTlFx();
   if (!$("planCard").hidden) renderPlanChips();
 }
 
@@ -230,9 +284,251 @@ function generatePlan() {
   $("planTrim").textContent = plan.trim;
   $("planNote").textContent = plan.notes.join(" ");
   $("planCard").hidden = false;
+  $("planEmpty").hidden = true;
   renderEffectsGrid();
   renderPlanChips();
+  renderTlFx();
   showNotice("Plan tayyar hai — effects check karo, phir \"AI Edit Karo\" dabao.", false);
+}
+
+/* ============================================================
+   LIVE BROWSER — animated effect sequence + live activity feed
+   ============================================================ */
+var liveRunId = 0;
+
+function feedTime() {
+  return new Date().toLocaleTimeString("en-GB", { hour12: false });
+}
+
+function addFeed(msg, cls) {
+  var feed = $("liveFeed");
+  var idle = feed.querySelector(".feed-item.idle");
+  if (idle) idle.remove();
+  var li = document.createElement("li");
+  li.className = "feed-item" + (cls ? " " + cls : "");
+  var t = document.createElement("span");
+  t.className = "feed-time";
+  t.textContent = feedTime();
+  var m = document.createElement("span");
+  m.className = "feed-msg";
+  m.textContent = msg;
+  li.appendChild(t);
+  li.appendChild(m);
+  feed.appendChild(li);
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function setProgress(pct) { $("liveProgress").style.width = pct + "%"; }
+
+function setStatus(word, cls) {
+  var s = $("liveStatus");
+  s.textContent = word;
+  s.className = "live-status" + (cls ? " " + cls : "");
+}
+
+function resetLiveOverlays() {
+  ["fxScan", "fxRed", "fxSlow", "fxSfx", "fxSlide", "fxCaption"].forEach(function (id) {
+    $(id).hidden = true;
+  });
+  $("popupLayer").innerHTML = "";
+  $("counterVal").textContent = "0";
+  $("liveCounter").hidden = true;
+  $("captionText").textContent = "";
+  $("liveFrame").classList.remove("glitching", "zooming");
+  var lv = $("liveVideo");
+  try { lv.playbackRate = 1; } catch (e) { /* no source yet */ }
+}
+
+/* --- Individual effect animations (each returns a Promise) --- */
+function fxScanner() {
+  var el = $("fxScan");
+  el.hidden = false;
+  var anim = el.animate(
+    [{ left: "-90px" }, { left: "100%" }],
+    { duration: 1600, easing: "ease-in-out" }
+  );
+  return anim.finished.catch(function () {}).then(function () { el.hidden = true; });
+}
+
+function fxGlitch() {
+  var frame = $("liveFrame");
+  frame.classList.add("glitching");
+  return wait(1500).then(function () { frame.classList.remove("glitching"); });
+}
+
+function fxRedFlash() {
+  var el = $("fxRed");
+  el.hidden = false;
+  var anim = el.animate(
+    [{ opacity: 0 }, { opacity: 1 }, { opacity: 0.12 }, { opacity: 1 }, { opacity: 0.15 }, { opacity: 1 }, { opacity: 0 }],
+    { duration: 1700, easing: "ease-in-out" }
+  );
+  return anim.finished.catch(function () {}).then(function () { el.hidden = true; });
+}
+
+function fxZoom() {
+  var frame = $("liveFrame");
+  function punch() {
+    return new Promise(function (resolve) {
+      frame.classList.remove("zooming");
+      void frame.offsetWidth; /* restart the CSS animation */
+      frame.classList.add("zooming");
+      setTimeout(function () { frame.classList.remove("zooming"); resolve(); }, 600);
+    });
+  }
+  return punch().then(function () { return wait(140); }).then(punch);
+}
+
+function fxPopup() {
+  var stage = $("liveStage");
+  var counter = $("liveCounter");
+  counter.hidden = false;
+  var layer = $("popupLayer");
+  var count = 0;
+  function one(i) {
+    return new Promise(function (resolve) {
+      var sr = stage.getBoundingClientRect();
+      var cr = counter.getBoundingClientRect();
+      var startX = sr.width * (0.42 + i * 0.09);
+      var startY = sr.height * 0.62;
+      var badge = document.createElement("div");
+      badge.className = "popup-badge";
+      badge.textContent = "+1";
+      badge.style.left = startX + "px";
+      badge.style.top = startY + "px";
+      layer.appendChild(badge);
+      var dx = (cr.left - sr.left + cr.width / 2) - startX;
+      var dy = (cr.top - sr.top + cr.height / 2) - startY;
+      var anim = badge.animate(
+        [
+          { transform: "translate(-50%,-50%) scale(1)", opacity: 1 },
+          { transform: "translate(-50%,-50%) scale(1.25)", opacity: 1, offset: 0.25 },
+          { transform: "translate(calc(-50% + " + dx + "px), calc(-50% + " + dy + "px)) scale(.32)", opacity: 0.9 }
+        ],
+        { duration: 680, easing: "ease-in" }
+      );
+      anim.finished.catch(function () {}).then(function () {
+        badge.remove();
+        count++;
+        $("counterVal").textContent = String(count);
+        resolve();
+      });
+    });
+  }
+  return one(0)
+    .then(function () { return wait(130); })
+    .then(function () { return one(1); })
+    .then(function () { return wait(130); })
+    .then(function () { return one(2); });
+}
+
+function fxCaptions(ctx) {
+  var bar = $("fxCaption");
+  var span = $("captionText");
+  var full = ctx.desc && ctx.desc.trim()
+    ? (ctx.desc.trim().length <= 70 ? ctx.desc.trim() : ctx.desc.trim().slice(0, 70) + "…")
+    : ctx.caption;
+  bar.hidden = false;
+  span.textContent = "";
+  var step = Math.max(14, Math.min(30, Math.floor(2100 / Math.max(1, full.length))));
+  var i = 0;
+  return new Promise(function (resolve) {
+    var timer = setInterval(function () {
+      i++;
+      span.textContent = full.slice(0, i);
+      if (i >= full.length) {
+        clearInterval(timer);
+        setTimeout(resolve, 550);
+      }
+    }, step);
+  });
+}
+
+function fxSlowmo() {
+  var badge = $("fxSlow");
+  var lv = $("liveVideo");
+  badge.hidden = false;
+  if (currentObjectUrl) {
+    try { lv.playbackRate = 0.4; } catch (e) { /* ignore */ }
+    return wait(2500).then(function () {
+      try { lv.playbackRate = 1; } catch (e) { /* ignore */ }
+      badge.hidden = true;
+    });
+  }
+  return wait(1300).then(function () { badge.hidden = true; });
+}
+
+function fxSfx() {
+  var el = $("fxSfx");
+  el.hidden = false;
+  return wait(1400).then(function () { el.hidden = true; });
+}
+
+function fxText(ctx) {
+  $("slideText").textContent = extractSlideText(ctx.desc);
+  var el = $("fxSlide");
+  el.hidden = false;
+  return wait(1700).then(function () { el.hidden = true; });
+}
+
+var FX_RUNNERS = {
+  scanner: fxScanner,
+  glitch: fxGlitch,
+  redflash: fxRedFlash,
+  zoom: fxZoom,
+  popup: fxPopup,
+  captions: fxCaptions,
+  slowmo: fxSlowmo,
+  sfx: fxSfx,
+  text: fxText
+};
+
+async function runLiveSequence(job) {
+  var token = ++liveRunId;
+  var fx = (job.effects || []).slice();
+  var plan = buildPlan(job.description || "");
+  var ctx = { desc: job.description || "", caption: plan.caption };
+
+  resetLiveOverlays();
+  $("liveDone").hidden = true;
+  $("liveBadge").classList.add("running");
+  setStatus("Live", "live");
+  setProgress(0);
+  $("liveFeed").innerHTML = "";
+
+  addFeed("Request mil gayi — " + (job.videoName || "video"), "start");
+  var lv = $("liveVideo");
+  if (currentObjectUrl) {
+    try { var p = lv.play(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ }
+    addFeed("Video live stage par chal rahi hai", "");
+  } else {
+    addFeed("Video nahi lagi — effects khaali stage par chalenge", "");
+  }
+  await wait(450);
+  if (token !== liveRunId) return;
+
+  if (fx.length === 0) {
+    addFeed("Koi effect nahi chuna — request sirf description ke sath gayi hai", "");
+    setProgress(100);
+  }
+
+  for (var i = 0; i < fx.length; i++) {
+    if (token !== liveRunId) return;
+    var id = fx[i];
+    addFeed(effectLabel(id) + " chal raha hai…", "start");
+    try { await FX_RUNNERS[id](ctx); } catch (e) { /* one bad effect never stops the show */ }
+    if (token !== liveRunId) return;
+    addFeed(effectLabel(id) + " ho gaya ✓", "done");
+    setProgress(Math.round(((i + 1) / fx.length) * 100));
+    await wait(200);
+  }
+
+  if (token !== liveRunId) return;
+  addFeed("Live preview mukammal — request line mein lag gayi ✓", "done");
+  setStatus("Tayyar", "done");
+  $("liveBadge").classList.remove("running");
+  $("liveDone").hidden = false;
+  try { lv.pause(); } catch (e) { /* ignore */ }
 }
 
 /* ---------- Edit requests (localStorage) ---------- */
@@ -253,7 +549,7 @@ function saveJobs(jobs) {
 function submitJob() {
   if (!currentFile) {
     showNotice("Pehle video lagao — baghair video ke request nahi bhej sakti.", true);
-    $("media").scrollIntoView({ behavior: "smooth", block: "start" });
+    document.querySelector(".player-col").scrollIntoView({ behavior: "smooth", block: "start" });
     return;
   }
   var description = $("promptBox").value.trim();
@@ -274,8 +570,9 @@ function submitJob() {
   jobs.unshift(job);
   saveJobs(jobs);
   renderJobs();
-  showNotice("Request bhej di gayi ✅ — \"Edited Videos\" mein sab se upar hai. Stage: " + STAGES[0] + ".", false);
-  $("edited").scrollIntoView({ behavior: "smooth", block: "start" });
+  showNotice("Request bhej di gayi ✅ — Live Browser mein kaam live dekho.", false);
+  $("liveSection").scrollIntoView({ behavior: "smooth", block: "start" });
+  runLiveSequence(job);
 }
 
 function deleteJob(id) {
@@ -369,27 +666,92 @@ function renderJobs() {
   });
 }
 
-/* ---------- Rail navigation ---------- */
-function initRail() {
-  var items = document.querySelectorAll(".rail-item");
-  items.forEach(function (item) {
+/* ---------- Left panel tabs (CapCut style) ---------- */
+function switchTab(name) {
+  document.querySelectorAll(".tab").forEach(function (t) {
+    t.classList.toggle("active", t.getAttribute("data-tab") === name);
+  });
+  $("tabMedia").hidden = name !== "media";
+  $("tabAi").hidden = name !== "ai";
+  $("tabEffects").hidden = name !== "effects";
+}
+
+function initTabs() {
+  document.querySelectorAll(".tab").forEach(function (t) {
+    t.addEventListener("click", function () { switchTab(t.getAttribute("data-tab")); });
+  });
+}
+
+/* ---------- Mobile bottom toolbar ---------- */
+function initMobileBar() {
+  document.querySelectorAll(".mb-item").forEach(function (item) {
     item.addEventListener("click", function () {
-      items.forEach(function (i) { i.classList.remove("active"); });
-      item.classList.add("active");
       var target = item.getAttribute("data-target");
-      if (target === "aiedit") {
-        $("aiedit").scrollIntoView({ behavior: "smooth", block: "start" });
-        $("promptBox").focus({ preventScroll: true });
-      } else if (target === "media") {
-        $("media").scrollIntoView({ behavior: "smooth", block: "start" });
-      } else if (target === "effects") {
-        $("effects").scrollIntoView({ behavior: "smooth", block: "start" });
-      } else if (target === "kaam") {
-        $("kaam").scrollIntoView({ behavior: "smooth", block: "start" });
+      if (target === "live") {
+        $("liveSection").scrollIntoView({ behavior: "smooth", block: "start" });
       } else if (target === "edited") {
         $("edited").scrollIntoView({ behavior: "smooth", block: "start" });
+      } else {
+        switchTab(target);
+        document.querySelector(".left-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+        if (target === "ai") $("promptBox").focus({ preventScroll: true });
       }
     });
+  });
+}
+
+/* ---------- Player controls ---------- */
+var RATIOS = [["16:9", "16/9"], ["9:16", "9/16"], ["1:1", "1/1"], ["4:3", "4/3"]];
+var ratioIdx = 0;
+
+function initPlayer() {
+  var video = $("preview");
+  var playBtn = $("playBtn");
+
+  playBtn.addEventListener("click", function () {
+    if (!currentObjectUrl) { $("fileInput").click(); return; }
+    if (video.paused) { video.play(); } else { video.pause(); }
+  });
+  video.addEventListener("play", function () { playBtn.textContent = "⏸"; });
+  video.addEventListener("pause", function () { playBtn.textContent = "▶"; });
+  video.addEventListener("timeupdate", function () {
+    $("timeLabel").textContent = formatTime(video.currentTime) + " / " + formatTime(video.duration);
+    var tracks = $("tlTracks");
+    if (tracks && isFinite(video.duration) && video.duration > 0) {
+      var labelW = 44;
+      var w = tracks.clientWidth - labelW;
+      $("playhead").style.left = (labelW + (video.currentTime / video.duration) * w) + "px";
+    }
+  });
+  /* Duration/resolution are a bonus only — the preview never waits for them. */
+  video.addEventListener("loadedmetadata", function () {
+    $("tlDuration").textContent = formatTime(video.duration);
+    $("timeLabel").textContent = formatTime(video.currentTime) + " / " + formatTime(video.duration);
+    $("propDur").textContent = formatTime(video.duration);
+    $("propRes").textContent = video.videoWidth && video.videoHeight
+      ? video.videoWidth + " × " + video.videoHeight : "—";
+  });
+
+  $("ratioBtn").addEventListener("click", function () {
+    ratioIdx = (ratioIdx + 1) % RATIOS.length;
+    var label = RATIOS[ratioIdx][0];
+    $("ratioBtn").textContent = label;
+    var stage = $("dropZone");
+    stage.style.aspectRatio = RATIOS[ratioIdx][1];
+    if (label === "9:16") {
+      stage.style.maxWidth = "330px";
+      stage.style.margin = "0 auto";
+    } else {
+      stage.style.maxWidth = "";
+      stage.style.margin = "";
+    }
+  });
+
+  $("fsBtn").addEventListener("click", function () {
+    try {
+      if (document.fullscreenElement) { document.exitFullscreen(); }
+      else if ($("playerWrap").requestFullscreen) { $("playerWrap").requestFullscreen(); }
+    } catch (e) { /* fullscreen unavailable — ignore */ }
   });
 }
 
@@ -398,8 +760,8 @@ document.addEventListener("DOMContentLoaded", function () {
   var fileInput = $("fileInput");
   var dropZone = $("dropZone");
 
-  $("pickBtn").addEventListener("click", function () { fileInput.click(); });
-  $("pickBtnEmpty").addEventListener("click", function () { fileInput.click(); });
+  $("pickBtnMedia").addEventListener("click", function () { fileInput.click(); });
+  $("pickBtnStage").addEventListener("click", function () { fileInput.click(); });
   $("removeBtn").addEventListener("click", detachFile);
   fileInput.addEventListener("change", function () {
     if (fileInput.files && fileInput.files[0]) attachFile(fileInput.files[0]);
@@ -422,15 +784,14 @@ document.addEventListener("DOMContentLoaded", function () {
     if (files && files[0]) attachFile(files[0]);
   });
 
-  /* Duration label is a bonus only — the preview never waits for it. */
-  $("preview").addEventListener("loadedmetadata", function () {
-    $("tlDuration").textContent = formatTime($("preview").duration);
-  });
-
   $("planBtn").addEventListener("click", generatePlan);
   $("submitBtn").addEventListener("click", submitJob);
+  $("submitBtnTop").addEventListener("click", submitJob);
 
   renderEffectsGrid();
+  renderTlFx();
   renderJobs();
-  initRail();
+  initTabs();
+  initMobileBar();
+  initPlayer();
 });
