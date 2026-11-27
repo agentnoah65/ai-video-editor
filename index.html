@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Video Editor — Free</title>
+<meta name="description" content="CapCut-style AI video editor: video lagao, words mein edit likho, AI plan banao aur request bhejo. Bilkul free.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ===== Top bar ===== -->
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">▶</div>
+    <div class="brand-name">AI Video Editor</div>
+    <span class="free-badge">FREE</span>
+  </div>
+  <div class="topbar-note">Video aap ke apne computer par rehti hai — sirf preview yahan hota hai</div>
+</header>
+
+<div class="workspace">
+
+  <!-- ===== Left icon rail (CapCut style) ===== -->
+  <nav class="rail" aria-label="Menu">
+    <button class="rail-item active" data-target="media">
+      <span class="rail-icon">🎬</span><span class="rail-label">Media</span>
+    </button>
+    <button class="rail-item" data-target="aiedit">
+      <span class="rail-icon">✨</span><span class="rail-label">AI Edit</span>
+    </button>
+    <button class="rail-item" data-target="effects">
+      <span class="rail-icon">🎭</span><span class="rail-label">Effects</span>
+    </button>
+    <button class="rail-item" data-target="kaam">
+      <span class="rail-icon">❓</span><span class="rail-label">Kaam Kese<br>Hota Hai</span>
+    </button>
+    <button class="rail-item" data-target="edited">
+      <span class="rail-icon">✅</span><span class="rail-label">Edited<br>Videos</span>
+    </button>
+  </nav>
+
+  <!-- ===== Center stage ===== -->
+  <main class="stage-col">
+    <section class="stage-card" id="media">
+      <div class="stage" id="dropZone">
+        <video id="preview" controls playsinline hidden></video>
+        <div class="stage-empty" id="stageEmpty">
+          <div class="stage-empty-icon">⬆️</div>
+          <p class="stage-empty-title">Video yahan drop karo, ya neeche button se lagao</p>
+          <p class="stage-empty-sub">MP4, MOV, WEBM, MKV — koi bhi video file chalegi</p>
+          <button class="btn btn-primary" id="pickBtnEmpty" type="button">Video Lagao</button>
+        </div>
+        <div class="drop-overlay" id="dropOverlay">Chhoro — video lag jayegi</div>
+      </div>
+
+      <div class="transport">
+        <div class="file-meta">
+          <span class="file-name" id="fileName">Koi video nahi lagi</span>
+          <span class="file-size" id="fileSize"></span>
+        </div>
+        <div class="transport-actions">
+          <button class="btn btn-ghost" id="pickBtn" type="button">Video Lagao / Badlo</button>
+          <button class="btn btn-ghost danger" id="removeBtn" type="button" hidden>Hatado</button>
+        </div>
+      </div>
+      <input type="file" id="fileInput" accept="video/*,.mp4,.mov,.webm,.mkv,.avi,.m4v" hidden>
+
+      <!-- Timeline strip -->
+      <div class="timeline" aria-hidden="true">
+        <div class="timeline-ruler">
+          <span>00:00</span><span id="tlDuration">--:--</span>
+        </div>
+        <div class="timeline-track">
+          <div class="timeline-clip" id="tlClip">Video lagao — clip yahan ayega</div>
+          <div class="timeline-playhead"></div>
+        </div>
+        <div class="timeline-track audio">
+          <div class="timeline-clip audio-clip">AUDIO</div>
+        </div>
+      </div>
+      <p class="local-note">🔒 Aap ki video is browser se bahar nahi jati — preview sirf aap ke computer par hota hai. Edit request ke sath sirf video ka naam, size aur aap ki likhi hui description save hoti hai.</p>
+    </section>
+
+    <!-- ===== Kaam Kese Hota Hai ===== -->
+    <section class="panel-card section-card" id="kaam">
+      <h2>Kaam Kese Hota Hai</h2>
+      <ol class="steps">
+        <li><span class="step-num">1</span><div><strong>Video lagao</strong><p>Jis video ko edit karna hai, use upar editor mein lagao — drag karke ya button se.</p></div></li>
+        <li><span class="step-num">2</span><div><strong>AI plan banao</strong><p>Apna edit words mein likho (Roman Urdu ya English) — AI us se plan bana kar dikhayega: kaunse effects lagenge, caption kya hoga.</p></div></li>
+        <li><span class="step-num">3</span><div><strong>Request bhejo</strong><p>Plan pasand aye to "AI Edit Karo" dabao — aap ki request "Edited Videos" mein line mein lag jayegi.</p></div></li>
+        <li><span class="step-num">4</span><div><strong>Peeche edit hota hai</strong><p>Asal editing peeche tayyar hoti hai — browser mein foran render nahi hota. Request ka stage tracker har step dikhata hai.</p></div></li>
+        <li><span class="step-num">5</span><div><strong>Ready video download karo</strong><p>Jab edit tayyar ho jaye, ready video yahi "Edited Videos" mein play/download ke liye aa jati hai.</p></div></li>
+      </ol>
+      <p class="honest-line">Sach ye hai: final edit peeche tayyar hota hai, is website ke andar seconds mein render nahi hota — is liye request bhejne ke baad thoda intezaar hota hai.</p>
+    </section>
+
+    <!-- ===== Edited Videos ===== -->
+    <section class="panel-card section-card" id="edited">
+      <h2>Meri Edited Videos</h2>
+      <div id="jobsList"></div>
+      <p class="empty-state" id="jobsEmpty">Abhi koi edit request nahi hai. Upar video lagao, apna edit likho aur "AI Edit Karo" dabao — pehli request yahan ajayegi.</p>
+    </section>
+  </main>
+
+  <!-- ===== Right panel: AI Edit + Effects ===== -->
+  <aside class="side-col">
+    <section class="panel-card" id="aiedit">
+      <h2>✨ AI Edit</h2>
+      <label class="field-label" for="promptBox">Apna edit likho</label>
+      <textarea id="promptBox" rows="4" placeholder="Describe an editing idea..."></textarea>
+      <p class="field-hint">Roman Urdu ya English — jese: "dragon par scanner lagao aur marne par glitch karo"</p>
+      <button class="btn btn-primary btn-block" id="planBtn" type="button">AI se plan banwao</button>
+
+      <div class="plan-card" id="planCard" hidden>
+        <div class="plan-title">Aap ka Edit Plan</div>
+        <div class="plan-row"><span class="plan-key">Effects</span><div class="chips" id="planChips"></div></div>
+        <div class="plan-row"><span class="plan-key">Caption</span><span class="plan-val" id="planCaption"></span></div>
+        <div class="plan-row"><span class="plan-key">Trim</span><span class="plan-val" id="planTrim"></span></div>
+        <p class="plan-note" id="planNote"></p>
+      </div>
+
+      <button class="btn btn-accent btn-block" id="submitBtn" type="button">🚀 AI Edit Karo</button>
+      <p class="notice" id="notice" hidden></p>
+    </section>
+
+    <section class="panel-card" id="effects">
+      <h2>🎭 Effects</h2>
+      <p class="field-hint">Effect par click karo — plan mein shamil ho jayega, dobara click se hat jayega.</p>
+      <div class="effects-grid" id="effectsGrid"></div>
+    </section>
+  </aside>
+</div>
+
+<footer class="footer">AI Video Editor — bilkul free. Koi sign-up nahi, koi watermark nahi.</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
